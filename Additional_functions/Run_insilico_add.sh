@@ -477,9 +477,12 @@ Rscript "$ANCHOR_SCRIPT" \
 # Need to bring the seqs up to the marker state of the insilico for chrUnk values. 
 #This will convert all ChrUnk biallelic where the marker was anchored not in the first or last genome but was at some point in the 
 #intermediate insilico genomes
+# Updated version should now handle multiallelic
+
 Rscript "$STANDARDISE_CHRUNK_SCRIPT" \
   --insilico_vcf "$final_vcfrefs" \
   --base_vcf "$final_vcfseqs" \
+  --anchoring_dir "${outputmasterfolder}/anchoring" \
   --Outputfilename "VCFseqs_transformed.vcf"
 
 
