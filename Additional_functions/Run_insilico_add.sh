@@ -131,7 +131,6 @@ require Rscript
 [[ -s "$target" ]]     || { echo "ERROR: target TSV not found: $target" >&2; exit 1; }
 [[ -s "$params" ]]     || { echo "ERROR: params file not found: $params" >&2; exit 1; }
 [[ -s "$ANCHOR_SCRIPT" ]] || { echo "ERROR: Anchoring script not found: $ANCHOR_SCRIPT" >&2; exit 1; }
-[[ -r "$Genotypesfile" ]] || { echo "ERROR: Genotypes file not readable: $Genotypesfile" >&2; exit 1; }
 [[ -r "$finalgenomepath/$finalgenome" ]] || { echo "ERROR: Final genome FASTA not readable: $finalgenomepath/$finalgenome" >&2; exit 1; }
 
 
