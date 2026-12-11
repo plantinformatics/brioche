@@ -1262,7 +1262,7 @@ dup.dist <- as.numeric(dup.dist)
 
 # Revised dup interpreter so now if no markers are kept it won't error out (before it was trying to apply to an empty list causing error out in these curcumstances
 if (!any(dupmapinter.in$keep == "yes", na.rm = TRUE)) {
-  # No "yes" values ? no candidates
+  # No "yes" values -> no candidates
   missing_q <- character(0)
 
 } else {
@@ -1278,24 +1278,29 @@ if (!any(dupmapinter.in$keep == "yes", na.rm = TRUE)) {
     unique(blast_unique$qaccver)
   )
 
-  # Refine missing_q based on sstart distances in blast.out
-  missing_q <- missing_q[
-    sapply(missing_q, function(q) {
+  # Only refine if there are any candidates remaining. Needed a second safeguard as it is possible for setdiff to return empty character list too in specific circumstances
+  if (length(missing_q) > 0) {
+    missing_q <- missing_q[
+      sapply(missing_q, function(q) {
 
-      hits <- dplyr::pull(
-        dplyr::filter(blast.out, qaccver == q),
-        sstart
-      )
+        hits <- dplyr::pull(
+          dplyr::filter(blast.out, qaccver == q),
+          sstart
+        )
 
-      # If there are no hits, be conservative and drop
-      if (length(hits) == 0) {
-        return(FALSE)
-      }
+        # If there are no hits, be conservative and drop
+        if (length(hits) == 0) {
+          return(FALSE)
+        }
 
-      # Check whether all hits are within dup.dist
-      (max(hits) - min(hits)) <= dup.dist
-    })
-  ]
+        # Check whether all hits are within dup.dist
+        (max(hits) - min(hits)) <= dup.dist
+
+      })
+    ]
+
+  }
+
 }    
     locdups <- subset(dupmapinter.in, !is.na(copy_number) & copy_number > 1)
     
