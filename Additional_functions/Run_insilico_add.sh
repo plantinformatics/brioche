@@ -499,11 +499,13 @@ BEGIN { OFS="\t"; unk=1 }
 }
 ' "VCFseqs_transformed.vcf" > VCFseqs_addedpos.vcf
 
-
 awk '
 BEGIN { OFS="\t"; unk=1 }
+
 /^##/ { print; next }
+
 /^#CHROM/ { print; next }
+
 {
     if ($1 ~ /chrUnk/) {
         $2 = unk++
@@ -513,60 +515,96 @@ BEGIN { OFS="\t"; unk=1 }
 ' "$final_vcfrefs" > VCFrefs_addedpos.vcf
 
 
-
 bcftools query -l "$final_vcfseqs" | sort -u > vcf_seq_samplenames.samples.txt
+
 bcftools query -l "$final_vcfrefs" | sort -u > vcf_ref_samplenames.samples.txt
-comm -12 vcf_seq_samplenames.samples.txt vcf_ref_samplenames.samples.txt > dup.samples.txt           # overlap
-comm -23 vcf_ref_samplenames.samples.txt dup.samples.txt > vcf_ref_samplenames.keep.samples.txt      # unique-to-vcf2
 
-# Keep samples from vcf_ref_samplenames.keep.samples.txt while dropping any other in vcf_ref_samplenames.samples.txt
-bcftools view -S vcf_ref_samplenames.keep.samples.txt  -Oz -o vcf2.nodupSamples.vcf.gz VCFrefs_addedpos.vcf
+# Samples present in both VCFs.
+comm -12 \
+    vcf_seq_samplenames.samples.txt \
+    vcf_ref_samplenames.samples.txt \
+    > dup.samples.txt
 
-bcftools sort -O v -o vcf2.nodupSamples_srt.vcf.gz vcf2.nodupSamples.vcf.gz
-bcftools sort -O v -o vcfseqs_srt.vcf "VCFseqs_addedpos.vcf"
+# Samples unique to the reference VCF.
+comm -23 \
+    vcf_ref_samplenames.samples.txt \
+    dup.samples.txt \
+    > vcf_ref_samplenames.keep.samples.txt
+
+
+# Keep samples in vcf_ref_samplenames.keep.samples.txt while dropping
+# all other reference VCF samples.
+bcftools view \
+    -S vcf_ref_samplenames.keep.samples.txt \
+    -Oz \
+    -o vcf2.nodupSamples.vcf.gz \
+    VCFrefs_addedpos.vcf
+
+
+bcftools sort \
+    -O v \
+    -o vcf2.nodupSamples_srt.vcf.gz \
+    vcf2.nodupSamples.vcf.gz
+
+bcftools sort \
+    -O v \
+    -o vcfseqs_srt.vcf \
+    VCFseqs_addedpos.vcf
+
+
 bcftools index -c vcf2.nodupSamples_srt.vcf.gz
 
 bgzip vcfseqs_srt.vcf
+
 bcftools index -c vcfseqs_srt.vcf.gz
 
-# Merge samples across identical sites
-bcftools merge -m none -Ov -o "$final_vcf"_prename.vcf vcfseqs_srt.vcf.gz vcf2.nodupSamples_srt.vcf.gz
 
+# Merge samples across identical sites.
+bcftools merge \
+    -m none \
+    -Ov \
+    -o "${final_vcf}_prename.vcf" \
+    vcfseqs_srt.vcf.gz \
+    vcf2.nodupSamples_srt.vcf.gz
 
-#gunzip "$final_vcf"_prename.vcf
 
 awk '
 BEGIN { OFS="\t" }
+
 /^##/ { print; next }
+
 /^#CHROM/ { print; next }
+
 {
     if ($1 ~ /chrUnk/) {
         $2 = 0
     }
     print
 }
-' "$final_vcf"_prename.vcf > "$final_vcf"
-
-
+' "${final_vcf}_prename.vcf" > "$final_vcf"
 
 
 if [ "$Performreferencegenotypingonly" = 'yes' ]; then
-#weird spacing issues, two approaches to fix. first sed remove 
-# second, force samples and provide sample with space name to
-sed -i 's/\r//' "$final_vcf"
 
-bgzip "$final_vcf"
+    # Remove Windows carriage-return characters.
+    sed -i 's/\r//' "$final_vcf"
 
-bcftools index -c "$final_vcf".gz
+    bgzip "$final_vcf"
 
-bcftools view -s "^dummy1,dummy2,dummy2 ," "$final_vcf".gz -Ov -o nodummies.vcf.gz --force-samples
+    bcftools index -c "${final_vcf}.gz"
 
-mv nodummies.vcf.gz "$final_vcf".gz
+    bcftools view \
+        -s "^dummy1,dummy2,dummy2 " \
+        "${final_vcf}.gz" \
+        -Ov \
+        -o nodummies.vcf.gz \
+        --force-samples
 
-gunzip "$final_vcf".gz
+    mv nodummies.vcf.gz "${final_vcf}.gz"
+
+    gunzip "${final_vcf}.gz"
 
 fi
-
 
 
 echo "[DONE] Final VCF: $final_vcf"
@@ -575,242 +613,471 @@ echo "Preparing BCF compatible versions of vcf file for $final_vcf"
 
 final_vcfbasename=$(basename "$final_vcf")
 
-# --------------------------------
-# STep 1: If user provided a chrom:numeric mapping file use it
-# -------------------------------
+
+# -------------------------------------------------------------------------
+# Step 1: If the user provided a chromosome:numeric mapping file, use it.
+# -------------------------------------------------------------------------
+
 used_user_map=0
+
 if [[ -n "${ChromChrommappingfile:-}" && -s "$ChromChrommappingfile" ]]; then
-  used_user_map=1
 
-  awk -v MAP="$ChromChrommappingfile" '
-    BEGIN{
-      FS=OFS="\t"
-      while ((getline line < MAP) > 0) {
-        gsub(/\r$/, "", line)                # tolerate CRLF
-        if (line ~ /^[[:space:]]*$/) continue
-        split(line, f, "\t")
-        m[f[1]] = f[2]
-      }
-      close(MAP)
+    used_user_map=1
+
+    awk -v MAP="$ChromChrommappingfile" '
+    BEGIN {
+        FS=OFS="\t"
+
+        while ((getline line < MAP) > 0) {
+            gsub(/\r$/, "", line)
+            if (line ~ /^[[:space:]]*$/) continue
+
+            split(line, f, "\t")
+            m[f[1]]=f[2]
+        }
+
+        close(MAP)
     }
 
-    # contig header: replace ID if mapped (works with "," or ">" so will work with any brioche anchoring script output)
-    /^##contig=<ID=/{
-      line=$0
-      sub(/^##contig=<ID=/, "", line)
-      split(line, a, /[,>]/)
-      id=a[1]
-      if (id in m) {
-        sub("##contig=<ID=" id ",", "##contig=<ID=" m[id] ",", $0)
-        sub("##contig=<ID=" id ">", "##contig=<ID=" m[id] ">", $0)
-      }
-      print
-      next
+    /^##contig=<ID=/ {
+        line=$0
+        sub(/^##contig=<ID=/, "", line)
+        split(line, a, /[,>]/)
+        id=a[1]
+
+        if (id in m) {
+            sub("##contig=<ID=" id ",", "##contig=<ID=" m[id] ",", $0)
+            sub("##contig=<ID=" id ">", "##contig=<ID=" m[id] ">", $0)
+        }
+
+        print
+        next
     }
 
-    /^#/ { print; next }
+    /^#/ {
+        print
+        next
+    }
 
-    { if ($1 in m) $1=m[$1]; print }
-  ' "$final_vcf" > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+    {
+        if ($1 in m) $1=m[$1]
+        print
+    }
+    ' "$final_vcf" \
+        > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+
 fi
 
 
-# -------------------------
-# Steps 2 and 3: Only run if user did not provide ChromChrommappingfile
-# ----------------------
+# -------------------------------------------------------------------------
+# Steps 2 and 3: Only run if the user did not provide a mapping file.
+# -------------------------------------------------------------------------
+
 if [[ $used_user_map -eq 0 ]]; then
 
-  # We will generate a mapping file locally
-  ChromChrommappingfile="chrommatchingtxt.tsv"
+    # Generate a mapping file locally.
+    ChromChrommappingfile="chrommatchingtxt.tsv"
 
 
-  # STEP 2: pattern matching
+    # ---------------------------------------------------------------------
+    # Step 2: Pattern matching.
+    # ---------------------------------------------------------------------
 
-  step2_ok=1
+    step2_ok=1
 
-  awk -F'\t' '
-    !/^#/ { if (!seen[$1]++) print $1 }
-  ' "$final_vcf" |
-  awk '
-    BEGIN { OFS="\t" }
-    function die(msg) { print msg > "/dev/stderr"; exit 2 }
+    awk -F'\t' '
+    !/^#/ {
+        if (!seen[$1]++) print $1
+    }
+    ' "$final_vcf" |
+    awk '
+    BEGIN {
+        OFS="\t"
+    }
+
+    function die(msg) {
+        print msg > "/dev/stderr"
+        exit 2
+    }
 
     {
-      orig=$0
-      o=tolower(orig)
+        orig=$0
+        o=tolower(orig)
 
-      # Normalize to underscore-separated tokens
-      s=o
-      gsub(/[^0-9a-z]+/, "_", s)
-      sub(/^_+/, "", s); sub(/_+$/, "", s)
+        # Normalize to underscore-separated tokens.
+        s=o
+        gsub(/[^0-9a-z]+/, "_", s)
+        sub(/^_+/, "", s)
+        sub(/_+$/, "", s)
 
-      # Unknown/unplaced/NA-like => map to Un (do NOT trigger fallback)
-      # This is checked early so chrUn_random etc becomes Un.
-      if (s ~ /^(chromosome|chrom|chr)?_?(un|unk|unknown|na|nan|unplaced|unlocali[sz]ed|random)(_|$)/) {
-        print orig, 3, 0, "", 0
-        next
-      }
+        # Unknown contigs represented specifically as Unk.
+        # This must be checked before the broader Un/unknown rule.
+        if (s ~ /^(chromosome|chrom|chr)?_?unk(_|$)/) {
+            print orig, 4, 0, "", 0
+            next
+        }
 
-      # Accession-like contigs => force fallback (e.g., NW_0123.1 -> nw_0123_1 after normalization)
-      if (s ~ /^[a-z]{2}_[0-9]+(_[0-9]+)?$/) {
-        die("Unparseable accession-like contig (fallback to faidx): " orig)
-      }
+        # Un/unplaced/NA-like contigs.
+        # This includes chrUn, chrUn_random, unknown and unplaced.
+        if (s ~ /^(chromosome|chrom|chr)?_?(un|unknown|na|nan|unplaced|unlocali[sz]ed|random)(_|$)/) {
+            print orig, 3, 0, "", 0
+            next
+        }
 
-      # Strip common leading chromosome-ish prefixes (repeat to handle nesting)
-      for (i=0; i<5; i++) {
-        if (s ~ /^(chromosome|chrom|chr|linkage_group|linkagegroup|linkage|lg|group)_?/) {
-          sub(/^(chromosome|chrom|chr|linkage_group|linkagegroup|linkage|lg|group)_?/, "", s)
-          sub(/^_+/, "", s)
-        } else break
-      }
+        # Accession-like contigs force fallback to FASTA order.
+        if (s ~ /^[a-z]{2}_[0-9]+(_[0-9]+)?$/) {
+            die("Unparseable accession-like contig (fallback to faidx): " orig)
+        }
 
-      # Sex chromosomes
-      if (s=="x" || s=="y" || s=="w" || s=="z") {
-        sexrank=(s=="x"?1:(s=="y"?2:(s=="w"?3:4)))
-        print orig, 1, 0, "", sexrank
-        next
-      }
+        # Strip common chromosome-like prefixes.
+        # Repeat to handle nested prefixes.
+        for (i=0; i<5; i++) {
+            if (s ~ /^(chromosome|chrom|chr|linkage_group|linkagegroup|linkage|lg|group)_?/) {
+                sub(/^(chromosome|chrom|chr|linkage_group|linkagegroup|linkage|lg|group)_?/, "", s)
+                sub(/^_+/, "", s)
+            } else {
+                break
+            }
+        }
 
-      # Mito
-      if (s=="mt" || s=="m" || s=="mitochondrion" || s=="mitochondrial" || s=="mitochondria") {
-        print orig, 2, 0, "", 0
-        next
-      }
+        # Sex chromosomes.
+        if (s=="x" || s=="y" || s=="w" || s=="z") {
+            sexrank=(s=="x" ? 1 : (s=="y" ? 2 : (s=="w" ? 3 : 4)))
+            print orig, 1, 0, "", sexrank
+            next
+        }
 
-      # Autosome-like: 0–999 + optional suffix letters ONLY
-      if (s ~ /^0*[0-9]{1,3}[a-z]*$/) {
-        tmp=s
-        sub(/^0+/, "", tmp); if (tmp=="") tmp="0"
+        # Mitochondrial chromosome.
+        if (s=="mt" || s=="m" || s=="mitochondrion" || s=="mitochondrial" || s=="mitochondria") {
+            print orig, 2, 0, "", 0
+            next
+        }
 
-        num=tmp
-        sub(/[^0-9].*$/, "", num)   # leading digits
-        suf=tmp
-        sub(/^[0-9]+/, "", suf)     # trailing letters (may be empty)
+        # Autosome-like: 0-999 followed by optional suffix letters.
+        if (s ~ /^0*[0-9]{1,3}[a-z]*$/) {
+            tmp=s
 
-        print orig, 0, num+0, suf, 0
-        next
-      }
+            sub(/^0+/, "", tmp)
+            if (tmp=="") tmp="0"
 
-      # Anything else => abandon Step 2
-      die("Unparseable contig (fallback to faidx): " orig)
+            num=tmp
+            sub(/[^0-9].*$/, "", num)
+
+            suf=tmp
+            sub(/^[0-9]+/, "", suf)
+
+            print orig, 0, num+0, suf, 0
+            next
+        }
+
+        # Anything else abandons Step 2 and triggers the FASTA fallback.
+        die("Unparseable contig (fallback to faidx): " orig)
     }
-  ' |
-  LC_ALL=C sort -t$'\t' -k2,2n -k3,3n -k4,4 -k5,5n -k1,1 |
-  awk -F'\t' '
-    BEGIN{OFS="\t"; i=0}
+    ' |
+    LC_ALL=C sort \
+        -t$'\t' \
+        -k2,2n \
+        -k3,3n \
+        -k4,4 \
+        -k5,5n \
+        -k1,1 |
+    awk -F'\t' '
+    BEGIN {
+        OFS="\t"
+        i=0
+    }
+
     {
-      orig=$1; cat=$2
-      if (cat==3) { print orig, "Un" }
-      else { i++; print orig, i }
+        orig=$1
+        cat=$2
+
+        if (cat==3) {
+            print orig, "Un"
+        } else if (cat==4) {
+            print orig, "Unk"
+        } else {
+            i++
+            print orig, i
+        }
     }
-  ' > "$ChromChrommappingfile" || step2_ok=0
-
-  # If step2 produced nothing, also treat as fail
-  if [[ ! -s "$ChromChrommappingfile" ]]; then
-    step2_ok=0
-  fi
-  set +o pipefail
+    ' > "$ChromChrommappingfile" || step2_ok=0
 
 
-  # STEP 3: fallback to FASTA order
-
-  if [[ $step2_ok -eq 0 ]]; then
-    ref="${finalgenomepath}/${finalgenome}"
-
-    if [[ ! -f "${ref}.fai" ]]; then
-      samtools faidx "$ref"
+    # If Step 2 produced no mapping records, treat it as a failure.
+    if [[ ! -s "$ChromChrommappingfile" ]]; then
+        step2_ok=0
     fi
 
-    # Extract contig names in fasta order and assign numeric 1..N.
-    # Unknown-like contigs are mapped to "Un" (not incrementing i).
-    awk '
-      BEGIN{OFS="\t"; i=0}
+    set +o pipefail
 
-      function norm(x,   t) {
-        t=tolower(x)
-        gsub(/[^0-9a-z]+/, "_", t)
-        sub(/^_+/, "", t); sub(/_+$/, "", t)
-        return t
-      }
 
-      {
-        name=$1
-        t=norm(name)
+    # ---------------------------------------------------------------------
+    # Step 3: Fallback to FASTA order.
+    # ---------------------------------------------------------------------
 
-        # Same unknown rule (broad)
-        if (t ~ /^(chr|chrom|chromosome)?_?(un|unknown|na|nan|unplaced|unlocali[sz]ed|random)(_|$)/) {
-          print name, "Un"
-        } else if (t ~ /^(chr|chrom|chromosome)?_?(unk)(_|$)/) {
-          print name, "Unk"
-        } else {
-          i++
-          print name, i
+    if [[ $step2_ok -eq 0 ]]; then
+
+        ref="${finalgenomepath}/${finalgenome}"
+
+        if [[ ! -f "${ref}.fai" ]]; then
+            samtools faidx "$ref"
+        fi
+
+        # Extract contig names in FASTA order and assign numeric values
+        # from 1 to N. Unknown-like contigs do not increment i.
+        awk '
+        BEGIN {
+            OFS="\t"
+            i=0
         }
-      }
-    ' "${ref}.fai" > "$ChromChrommappingfile"
-  fi
 
-#Apply new chrom names to vcf file 
+        function norm(x, t) {
+            t=tolower(x)
+            gsub(/[^0-9a-z]+/, "_", t)
+            sub(/^_+/, "", t)
+            sub(/_+$/, "", t)
+            return t
+        }
 
-  awk -v MAP="$ChromChrommappingfile" '
-    BEGIN{
-      FS=OFS="\t"
-      while ((getline line < MAP) > 0) {
+        {
+            name=$1
+            t=norm(name)
+
+            # Check Unk before the broader Un/unknown rule.
+            if (t ~ /^(chr|chrom|chromosome)?_?unk(_|$)/) {
+                print name, "Unk"
+            } else if (t ~ /^(chr|chrom|chromosome)?_?(un|unknown|na|nan|unplaced|unlocali[sz]ed|random)(_|$)/) {
+                print name, "Un"
+            } else {
+                i++
+                print name, i
+            }
+        }
+        ' "${ref}.fai" > "$ChromChrommappingfile"
+
+    fi
+
+
+    # Apply the generated chromosome-name mapping to the VCF.
+    awk -v MAP="$ChromChrommappingfile" '
+    BEGIN {
+        FS=OFS="\t"
+
+        while ((getline line < MAP) > 0) {
+            gsub(/\r$/, "", line)
+            if (line ~ /^[[:space:]]*$/) continue
+
+            split(line, f, "\t")
+            m[f[1]]=f[2]
+        }
+
+        close(MAP)
+    }
+
+    /^##contig=<ID=/ {
+        line=$0
+        sub(/^##contig=<ID=/, "", line)
+        split(line, a, /[,>]/)
+        id=a[1]
+
+        if (id in m) {
+            sub("##contig=<ID=" id ",", "##contig=<ID=" m[id] ",", $0)
+            sub("##contig=<ID=" id ">", "##contig=<ID=" m[id] ">", $0)
+        }
+
+        print
+        next
+    }
+
+    /^#/ {
+        print
+        next
+    }
+
+    {
+        if ($1 in m) $1=m[$1]
+        print
+    }
+    ' "$final_vcf" \
+        > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+
+fi
+
+
+# Sort the comprehensive numeric-chromosome VCF.
+bcftools sort \
+    -O v \
+    -o "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted.vcf" \
+    "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+
+
+# Record markers that failed to map uniquely.
+awk '
+/^#/ {
+    print
+    next
+}
+
+/MAPSTATUS=Failed_to_map_uniquely/ {
+    print
+}
+' "$final_vcf" \
+    > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_failedtomap.vcf"
+
+
+cut -f 3 \
+    "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_failedtomap.vcf" \
+    > "${outputmasterfolder}/final/anchored_results/unmapped_markers.tsv"
+
+
+# Create the numeric-chromosome VCF containing only uniquely mapped markers.
+awk '
+/^#/ {
+    print
+    next
+}
+
+!/MAPSTATUS=Failed_to_map_uniquely/ {
+    print
+}
+' "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted.vcf" \
+    > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted_uniquelymappedmarkers.vcf"
+
+
+awk -v MAP="$ChromChrommappingfile" '
+BEGIN {
+    FS=OFS="\t"
+
+    while ((getline line < MAP) > 0) {
         gsub(/\r$/, "", line)
         if (line ~ /^[[:space:]]*$/) continue
+
         split(line, f, "\t")
-        m[f[1]] = f[2]
-      }
-      close(MAP)
+        original=f[1]
+        renamed=f[2]
+
+        if ((renamed in reverse_map) && reverse_map[renamed] != original) {
+            ambiguous[renamed]=1
+        } else {
+            reverse_map[renamed]=original
+        }
     }
 
-    /^##contig=<ID=/{
-      line=$0
-      sub(/^##contig=<ID=/, "", line)
-      split(line, a, /[,>]/)
-      id=a[1]
-      if (id in m) {
-        sub("##contig=<ID=" id ",", "##contig=<ID=" m[id] ",", $0)
-        sub("##contig=<ID=" id ">", "##contig=<ID=" m[id] ">", $0)
-      }
-      print
-      next
+    close(MAP)
+}
+
+function restore_contig_header(    line,a,id) {
+    line=$0
+    sub(/^##contig=<ID=/, "", line)
+    split(line, a, /[,>]/)
+    id=a[1]
+
+    if ((id in reverse_map) && !(id in ambiguous)) {
+        sub("##contig=<ID=" id ",", "##contig=<ID=" reverse_map[id] ",", $0)
+        sub("##contig=<ID=" id ">", "##contig=<ID=" reverse_map[id] ">", $0)
+    }
+}
+
+/^##contig=<ID=/ {
+    restore_contig_header()
+    print
+    next
+}
+
+/^#/ {
+    print
+    next
+}
+
+{
+    if (($1 in reverse_map) && !($1 in ambiguous)) $1=reverse_map[$1]
+    print
+}
+' "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted.vcf" \
+    > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_comprehensive_chromnames.vcf"
+
+
+awk -v MAP="$ChromChrommappingfile" '
+BEGIN {
+    FS=OFS="\t"
+
+    while ((getline line < MAP) > 0) {
+        gsub(/\r$/, "", line)
+        if (line ~ /^[[:space:]]*$/) continue
+
+        split(line, f, "\t")
+        original=f[1]
+        renamed=f[2]
+
+        if ((renamed in reverse_map) && reverse_map[renamed] != original) {
+            ambiguous[renamed]=1
+        } else {
+            reverse_map[renamed]=original
+        }
     }
 
-    /^#/ { print; next }
+    close(MAP)
+}
 
-    { if ($1 in m) $1=m[$1]; print }
-  ' "$final_vcf" > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+function restore_contig_header(    line,a,id) {
+    line=$0
+    sub(/^##contig=<ID=/, "", line)
+    split(line, a, /[,>]/)
+    id=a[1]
 
-fi
+    if ((id in reverse_map) && !(id in ambiguous)) {
+        sub("##contig=<ID=" id ",", "##contig=<ID=" reverse_map[id] ",", $0)
+        sub("##contig=<ID=" id ">", "##contig=<ID=" reverse_map[id] ">", $0)
+    }
+}
 
+/^##contig=<ID=/ {
+    restore_contig_header()
+    print
+    next
+}
 
-bcftools sort -O v -o "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted.vcf" "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_numericchroms.vcf"
+/^#/ {
+    print
+    next
+}
 
+{
+    if (($1 in reverse_map) && !($1 in ambiguous)) $1=reverse_map[$1]
+    print
+}
+' "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted_uniquelymappedmarkers.vcf" \
+    > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_uniquelymappedmarkers_chromnames.vcf"
 
-  awk '
-    /^#/ { print; next }
-    /MAPSTATUS=Failed_to_map_uniquely/ { print }
-  ' "$final_vcf" > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_failedtomap.vcf"
-  cut -f 3 "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_failedtomap.vcf" > "${outputmasterfolder}/final/anchored_results/unmapped_markers.tsv"
-  awk '
-    /^#/ { print; next }
-    !/MAPSTATUS=Failed_to_map_uniquely/ { print }
-  ' "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted.vcf" > "${outputmasterfolder}/final/anchored_results/${final_vcfbasename}_sorted_uniquelymappedmarkers.vcf"
+# Replace the original reference VCF with the version containing only
 
-# Finally, go back and change vcfrefs to remove initial samples so it is just a refs vcf (only required if Performreferencegenotypingonly is no as the yes would already trigger above.
 if [ "$Performreferencegenotypingonly" = 'no' ]; then
 
-mv vcf2.nodupSamples.vcf.gz "$final_vcfrefs".gz
-rm "$final_vcfrefs"
-gunzip "$final_vcfrefs".gz
+    mv vcf2.nodupSamples.vcf.gz "${final_vcfrefs}.gz"
+
+    rm "$final_vcfrefs"
+
+    gunzip "${final_vcfrefs}.gz"
 
 fi
 
-rm vcf_seq_samplenames.samples.txt vcf_ref_samplenames.samples.txt dup.samples.txt vcf_ref_samplenames.keep.samples.txt vcf2.nodupSamples_srt.vcf.gz vcfseqs_srt.vcf.gz vcfseqs_srt.vcf.gz.csi vcf2.nodupSamples_srt.vcf.gz.csi  VCFrefs_addedpos.vcf VCFseqs_addedpos.vcf VCFseqs_transformed.vcf "$final_vcf"_prename.vcf
+
+# Remove temporary files.
+rm \
+    vcf_seq_samplenames.samples.txt \
+    vcf_ref_samplenames.samples.txt \
+    dup.samples.txt \
+    vcf_ref_samplenames.keep.samples.txt \
+    vcf2.nodupSamples_srt.vcf.gz \
+    vcfseqs_srt.vcf.gz \
+    vcfseqs_srt.vcf.gz.csi \
+    vcf2.nodupSamples_srt.vcf.gz.csi \
+    VCFrefs_addedpos.vcf \
+    VCFseqs_addedpos.vcf \
+    VCFseqs_transformed.vcf \
+    "${final_vcf}_prename.vcf"
+
 
 if [ "$Performreferencegenotypingonly" = 'yes' ]; then
-
-rm vcf2.nodupSamples.vcf.gz
-
+    rm vcf2.nodupSamples.vcf.gz
 fi
